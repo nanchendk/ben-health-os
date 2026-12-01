@@ -756,7 +756,7 @@ function renderTrend() {
       </div>
     </section>
 
-    <section class="panel" aria-label="出國排除週說明"><h2>出國期間｜週報排除說明</h2><p>第 18 週（11/09–11/15）：11/14 起出國，整週不列入統計，既有每日紀錄保留。</p><p>第 19 週（11/16–11/22）：出國及返國後紀錄不完整，整週不列入統計，既有每日紀錄保留。</p><p class="small muted">兩週不列入週平均、達標率與減脂趨勢比較；不以零補值。</p></section>
+    <section class="panel" aria-label="特殊期間週報統計排除說明"><h2>特殊期間｜週報統計排除說明</h2><h3>旅遊期間</h3><p>第 18 週（11/09–11/15）：11/14 起出國，整週不列入統計，既有每日紀錄保留。</p><p>第 19 週（11/16–11/22）：出國及返國後紀錄不完整，整週不列入統計，既有每日紀錄保留。</p><h3>健康異常期間</h3>${[12,13].filter(n=>byWeek[n]?.excludeFromFatLoss).map(n=>{const a=weekStart(n),b=addDays(a,6),reason=byWeek[n].privateExclusionReason;return `<p>第 ${n} 週（${md(a)}–${md(b)}）：${esc(reason|| (n===12?"疾病及水分變化影響，整週不列入正常減脂成效評估。":"疾病後恢復期間，整週不列入正常減脂成效評估。"))}</p>`}).join("")}<p class="small muted">旅遊排除週不列入週平均及達標率；健康異常週不列入正常減脂成效評估。四週均保留既有每日紀錄，不以零補值。</p></section>
     <div class="chips" role="group" aria-label="選擇週次">
       ${[...weeks].reverse().map((x) => `<button type="button" class="chip" data-week="${x.week}" aria-pressed="${x.week === selectedWeek}">第 ${x.week} 週${x.excludeFromFatLoss ? '<i class="x" aria-label="干擾週"></i>' : ''}</button>`).join('')}
     </div>
@@ -1185,6 +1185,7 @@ async function loadRealData(user){
  const normalized=all.weeks.map(normalizeWeek).filter(Boolean);
  const historical=Object.fromEntries(all.weeklyHistorical.map(x=>[historyWeekNo(x),x]).filter(([n])=>n>=7&&n<=14));
  for(const w of normalized)applyHistory(w,historical[w.week]);
+ for(const w of normalized){if(![12,13].includes(w.week))continue;const h=historical[w.week]||{};const candidates=[h.exclusionReason,h.excludeReason,h.notes,h.note,w.note,...DATA.daily.filter(d=>weekNo(d.date)===w.week).map(d=>d.notes)].filter(v=>typeof v==='string');const match=candidates.flatMap(v=>v.split(/[。；\n]/)).find(v=>/腸胃炎|胃腸炎/.test(v));if(match)w.privateExclusionReason=match.trim()+'；整週不列入正常減脂成效評估。';}
  for(const [n,h] of Object.entries(historical)){if(!normalized.some(w=>w.week===Number(n))){const w=normalizeWeek(h);if(w){applyHistory(w,h);normalized.push(w)}}}
  const hasWeek12=normalized.some(w=>w.week===12);
  if(!hasWeek12){const w12weights=DATA.daily.filter(d=>weekNo(d.date)===12&&typeof d.weightKg==='number');if(w12weights.length){normalized.push({week:12,status:'closed',reportedDays:w12weights.length,weightKg:{avg:w12weights.reduce((a,d)=>a+d.weightKg,0)/w12weights.length,n:w12weights.length},proteinG:{avg:undefined,n:0},proteinTargetHitDays:0,proteinReportedDays:0,trainingDays:0,trainingReportedDays:0,sleepH:{avg:undefined,n:0},waterMl:{avg:undefined,n:0},kcal:{avg:undefined,n:0},interference:['illness','dehydration'],excludeFromFatLoss:true,note:'疾病／脫水干擾；此週平均為可用晨重的重算值，尚未核對正式結案',strategy:''})}}
