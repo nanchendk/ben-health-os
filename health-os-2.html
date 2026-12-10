@@ -367,6 +367,17 @@ body{background:radial-gradient(ellipse at 85% 4%,#f6e9d9 0%,transparent 42%),li
 .hero .ruler .cap span:last-child{text-align:right}
 @media(max-width:1000px){.hero .ruler .cap{grid-template-columns:1fr 1fr;gap:5px 12px}.hero .ruler .cap span:nth-child(2){grid-column:1/-1;grid-row:2;text-align:center}}
 @media(max-width:480px){.hero .ruler .cap{font-size:11px;gap:4px 9px}}
+
+/* Annual review only */
+.annual-review .annual-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin:12px 0 22px}
+.annual-review .annual-card{border:1px solid var(--rule);border-radius:12px;padding:14px;background:var(--card);display:grid;gap:4px;min-width:0}
+.annual-review .annual-card strong{font-size:clamp(20px,2.4vw,28px);overflow-wrap:anywhere}
+.annual-review .annual-card span,.annual-review small{color:var(--muted);font-size:12px}
+.annual-review .positive{color:var(--good);font-weight:700}.annual-review .negative{color:#b64040;font-weight:700}.annual-review .attention{color:var(--orange);font-weight:700}.annual-review .neutral{color:var(--muted)}
+.annual-review .annual-tag{white-space:nowrap;font-size:13px}
+.annual-review .annual-alerts{display:grid;gap:8px;margin:10px 0 20px}.annual-review .annual-alerts>div{border-left:3px solid var(--orange-line);padding:10px 14px;background:var(--surface);border-radius:6px}.annual-review .annual-alerts p{margin:3px 0;font-size:13px}
+.annual-review .annual-table table{min-width:1050px}.annual-review .annual-table tbody th{text-align:left;white-space:nowrap;font-weight:600}.annual-review .annual-table td{vertical-align:top}.annual-review .annual-table td:last-child{min-width:210px;white-space:normal}.annual-review .annual-source{display:block}.annual-review h3{margin-top:20px}
+
 </style>
 </head>
 <body>
@@ -866,6 +877,54 @@ function medCompare(records,field,title){
  return '<section class="panel"><h2>'+esc(title)+(years?'｜'+years:'')+'</h2><p class="small muted">'+esc(note)+' 數值變動不代表醫療診斷；「未提供」表示目前匯入的資料缺少該項目。</p>'+medTable(['項目',...comparison.map(r=>r.date+(r===newest?'（新）':'（舊）')),...(prior?['年度變化']:[])],rows)+'</section>';
 }
 
+
+/* Annual comparison: presentation only; no medical data is persisted here. */
+function annualCompare(records){
+ const sorted=records.filter(x=>x&&x.date&&x.metrics&&typeof x.metrics==='object').sort((a,b)=>b.date.localeCompare(a.date));
+ if(!sorted.length)return '';
+ const newest=sorted[0],prior=sorted.find(x=>x.date.slice(0,4)!==newest.date.slice(0,4));
+ const norm=s=>String(s||'').toLowerCase().replace(/[\s_²³]/g,m=>m==='²'?'2':m==='³'?'3':'');
+ const kind=(k,v)=>{const x=norm(k),l=String(v?.label||k);if(/^(weight|weightkg)$/.test(x)||l==='體重')return 'weight';if(/^(height|heightcm|ht)$/.test(x)||l==='身高')return 'height';if(x==='bmi'||/身體質量指數|BMI/i.test(l))return 'bmi';if(x==='waist'||l==='腰圍')return 'waist';if(x==='sbp'||l==='收縮壓')return 'sbp';if(x==='dbp'||l==='舒張壓')return 'dbp';if(/^(pulse|heartrate|hr)$/.test(x)||/脈搏|心跳/.test(l))return 'pulse';if(/^(glucose|glu-ac)$/.test(x)||/空腹血糖/.test(l))return 'glucose';if(/^(bun|ureanitrogen)$/.test(x)||/尿素氮/.test(l))return 'bun';if(/^(creatinine|cre)$/.test(x)||/肌酸酐/.test(l))return 'creatinine';if(x==='egfr'||/egfr/i.test(l))return 'egfr';return '';};
+ const rules={bmi:{lo:18.5,hi:24,exclusive:true,u:['kg/m2','kg/m^2',''],ref:'18.5 至未滿24',src:'國健署',tol:.2},waist:{hi:90,exclusive:true,u:['cm','公分'],ref:'男性未滿90 cm',src:'國健署',tol:1},sbp:{lo:90,hi:120,exclusive:true,u:['mmhg'],ref:'90–119 mmHg（一般觀察）',src:'AHA',tol:5},dbp:{lo:60,hi:80,exclusive:true,u:['mmhg'],ref:'60–79 mmHg（一般觀察）',src:'AHA',tol:5},pulse:{lo:60,hi:100,u:['次/min','bpm','次/分','/min','次/分鐘'],ref:'靜息60–100 次/min',src:'AHA',tol:5},glucose:{lo:70,hi:99,u:['mg/dl'],ref:'70–99 mg/dL',src:'一般空腹血糖參考',tol:5},bun:{lo:7,hi:20,u:['mg/dl'],ref:'約7–20 mg/dL',src:'通用示意；以院所為準',tol:2},creatinine:{lo:.7,hi:1.3,u:['mg/dl'],ref:'男性約0.7–1.3 mg/dL',src:'通用示意；以院所為準',tol:.1},egfr:{lo:90,u:['ml/min/1.73m2','ml/min/1.73m^2'],ref:'≥90：G1區間',src:'NKF',tol:5}};
+ const num=v=>typeof medVal(v)==='number'&&Number.isFinite(medVal(v))?medVal(v):null;
+ const find=(record,t)=>Object.entries(record?.metrics||{}).find(([k,v])=>kind(k,v)===t)?.[1];
+ const bmiOf=record=>{const w=find(record,'weight'),h=find(record,'height');return num(w)>0&&num(h)>0&&norm(medUnit(w))==='kg'&&norm(medUnit(h))==='cm'?num(w)/(num(h)/100)**2:null};
+ const bmiA=bmiOf(newest),bmiB=bmiOf(prior);
+ const status=(n,rule)=>n===null||!rule?'未判讀':rule.lo!==undefined&&n<rule.lo?'偏低':rule.hi!==undefined&&(rule.exclusive?n>=rule.hi:n>rule.hi)?'偏高':'範圍內';
+ const dist=(n,rule)=>Math.max(rule.lo===undefined?0:rule.lo-n,rule.hi===undefined?0:n-rule.hi);
+ const keys=[...new Set([...Object.keys(newest.metrics),...Object.keys(prior?.metrics||{})])];
+ const rows=keys.map(k=>{
+  const a=newest.metrics[k],b=prior?.metrics[k],t=kind(k,a??b),x=num(a),y=num(b),u=medUnit(a),v=medUnit(b),same=!!prior&&x!==null&&y!==null&&norm(u)===norm(v)&&!!u;
+  const delta=same?x-y:null;let rule=rules[t],ref='依原健檢院所／未設定',src='',cur='未判讀',trend='未判讀',note='未設定適用規則，不自動判定好壞。';
+  if(rule&&!rule.u.includes(norm(u)))rule=null;
+  let ax=x,by=y;
+  if(t==='weight'){ref='依身高及BMI 18.5–未滿24';if(bmiA!==null){rule=rules.bmi;ax=bmiA;by=bmiB;src='國健署';}}
+  if(t==='height'){ref='無統一成人正常值';cur=x===null?'未判讀':'不適用';trend=delta===null?'未判讀':'中性';note='身高小幅差異可能來自量測姿勢或時間，不宜直接判定好壞。';}
+  else if(rule){if(t!=='weight')ref=rule.ref;src=src||rule.src;cur=status(ax,rule);if(t==='egfr'&&cur==='範圍內')cur='G1區間';
+   if(delta!==null&&by!==null&&ax!==null){const old=status(by,rule),now=status(ax,rule),change=dist(by,rule)-dist(ax,rule);trend=old==='範圍內'&&now==='範圍內'?'穩定':Math.abs(ax-by)<rule.tol?'需觀察':change>0?'改善':change<0?'負向變化':old===now?'穩定':'需觀察';}
+   note=(trend==='改善'?'朝參考範圍改善':trend==='負向變化'?'偏離參考範圍增加':trend==='穩定'?'兩次變動未顯示明確惡化或改善':trend==='需觀察'?'小幅或跨界變動，建議複查':'缺少可比較資料')+'；'+(cur==='偏高'||cur==='偏低'?'目前仍'+cur:'目前'+cur)+'。';
+   if(t==='egfr')note+='需結合尿蛋白、年齡及持續時間，不能只憑上升判定腎功能改善。';
+   if(t==='creatinine')note+='肌酸酐亦受肌肉量影響。';
+   if(t==='sbp'||t==='dbp')note+='血壓需合併收縮壓與舒張壓及症狀判讀。';
+  }
+  if(a&&typeof a==='object'){const original=a.referenceRange??a.reference??a.normalRange??a.refRange;if(typeof original==='string'&&original.trim()){ref=original+'（原報告）';src='原報告；通用判讀暫停';cur='依院所判讀';trend='需核對';note='原報告提供專屬參考值；未解析其適用條件前不自動判定。';}}
+  return {label:MED_LABELS[k]||a?.label||b?.label||k,a,b,t,delta,u,ref,src,cur,trend,note};
+ });
+ const colors=s=>s==='改善'||s==='範圍內'||s==='G1區間'?'positive':s==='負向變化'?'negative':/偏高|偏低|需觀察|需核對/.test(s)?'attention':'neutral';
+ const tag=s=>'<span class="annual-tag '+colors(s)+'">'+esc(s)+'</span>';
+ const val=v=>v===undefined||v===null||medVal(v)===null||medVal(v)===undefined?'未提供':esc(String(medVal(v))+(medUnit(v)?' '+medUnit(v):''));
+ const deltaText=r=>r.delta===null?'缺少可比較資料':(r.delta>0?'↑ +':r.delta<0?'↓ ':'→ ')+Number(r.delta.toFixed(2))+(r.u?' '+r.u:'');
+ const count=s=>rows.filter(r=>r.trend===s).length;
+ const attention=rows.filter(r=>['偏高','偏低'].includes(r.cur));
+ const card=(label,value,detail,cls='neutral')=>'<div class="annual-card"><span>'+esc(label)+'</span><strong class="'+cls+'">'+esc(value)+'</strong><small>'+esc(detail)+'</small></div>';
+ const highlights=rows.filter(r=>['weight','waist'].includes(r.t)).map(r=>card(r.label,deltaText(r),'最新：'+(r.a?String(medVal(r.a))+' '+r.u:'未提供')+'｜'+r.cur,colors(r.trend))).join('');
+ const bmiCard=bmiA===null?'':card('BMI（依身高體重換算）',bmiA.toFixed(1), (bmiB===null?'': '前次 '+bmiB.toFixed(1)+'｜')+(bmiA>=27?'肥胖區間':bmiA>=24?'過重區間':bmiA<18.5?'過輕區間':'健康體位'),colors(status(bmiA,rules.bmi)));
+ const summary='<div class="annual-grid">'+card('正向改善',count('改善')+' 項','朝參考範圍改善','positive')+card('穩定／中性',count('穩定')+count('中性')+' 項','不以升降直接判斷好壞')+card('負向變化',count('負向變化')+' 項','偏離參考範圍','negative')+card('待判讀／觀察',rows.length-count('改善')-count('穩定')-count('中性')-count('負向變化')+' 項','含資料不足與未設定規則')+'</div>';
+ const headers=['項目',newest.date+'（新）',...(prior?[prior.date+'（舊）','年度變化','變化判讀']:[]),'成年男性參考範圍／建議值','目前狀態','健康備註'];
+ const table='<div class="tbl medical-table annual-table"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr><th scope="row">'+esc(r.label)+'</th><td>'+val(r.a)+'</td>'+(prior?'<td>'+val(r.b)+'</td><td class="'+colors(r.trend)+'">'+esc(deltaText(r))+'</td><td>'+tag(r.trend)+'</td>':'')+'<td>'+esc(r.ref)+(r.src?'<small class="annual-source">'+esc(r.src)+'</small>':'')+'</td><td>'+tag(r.cur)+'</td><td>'+esc(r.note)+'</td></tr>').join('')+'</tbody></table></div>';
+ return '<section class="panel annual-review"><h2>年度健檢｜'+esc(newest.date.slice(0,4)+(prior?' vs '+prior.date.slice(0,4):''))+'</h2><p class="small muted">僅比較相同項目與單位；判讀為健康趨勢提示，非診斷。統計涵蓋本次可讀取的 '+rows.length+' 個原始項目。</p>'+summary+'<h3>年度健康成果</h3><div class="annual-grid">'+highlights+bmiCard+'</div><h3>目前需持續關注</h3>'+(attention.length?'<div class="annual-alerts">'+attention.map(r=>'<div><strong>'+esc(r.label)+' '+val(r.a)+'</strong> '+tag(r.cur)+'<p>'+esc(r.note)+' 參考：'+esc(r.ref)+'</p></div>').join('')+'</div>':'<p class="small muted">已設定規則的項目暫無偏高或偏低提示；未判讀項目仍須查看原報告。</p>')+'<h3>完整年度數據比較</h3><p class="small muted">綠色：改善／範圍內；灰色：穩定／未判讀；橘色：需觀察／偏高低；紅色：負向變化。原始數據不變。</p>'+table+'<p class="small muted">參考：<a href="https://www.hpa.gov.tw/Pages/Detail.aspx?nodeid=542&amp;pid=9737" target="_blank" rel="noopener noreferrer">國民健康署</a>、<a href="https://www.heart.org/en/health-topics/high-blood-pressure/blood-pressure-explained/" target="_blank" rel="noopener noreferrer">AHA</a>、<a href="https://www.kidney.org/how-to-classify-ckd" target="_blank" rel="noopener noreferrer">NKF</a>。檢驗參考值因院所及方法而異，以原報告為準。</p></section>';
+}
+
 function expandPrivateHealthReport(payload){
  if(payload?.format!=='ben-health-v4-private-preview-1'||!Array.isArray(payload.clinic)||!Array.isArray(payload.annual)||!Array.isArray(payload.body))throw Error('檔案格式不符合既有私人報告規格');
  const items=[];
@@ -931,7 +990,7 @@ function renderMedicalUnlocked(){
  const renderUrine=records=>records.length?medTable(['日期','項目','結果'],records.flatMap(x=>Object.entries(x.urine||{}).map(([k,v])=>[x.date,MED_LABELS[k]||k,typeof v==='object'?JSON.stringify(v):v]))):'<section class="panel">目前沒有已匯入的尿液檢驗數據。</section>';
  const medSections={
   annual:{label:'公司年度健檢',children:[
-   {key:'compare',label:'年度比較',html:medCompare(annualRows,'metrics','年度健檢｜同單位比較')||'<section class="panel">目前沒有可比較的年度健檢資料。</section>'},
+   {key:'compare',label:'年度比較',html:annualCompare(annualRows)||'<section class="panel">目前沒有可比較的年度健檢資料。</section>'},
    ...annualRows.map((x,i)=>({key:'annual'+i,label:x.date,html:single(x,'metrics','年度健檢')}))
   ]},
   imaging:{label:'影像摘要',children:[
