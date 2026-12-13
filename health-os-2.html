@@ -557,9 +557,9 @@ function ruler(start, now, prev, target) {
   return s + '</svg>';
 }
 
-function lineChart(points, { w = 520, h = 190, digits = 1, label = '', domainStart = null, domainEnd = null, showGap = false } = {}) {
+function lineChart(points, { w = 520, h = 190, digits = 1, label = '', domainStart = null, domainEnd = null, showGap = false, measurementDates = null } = {}) {
   if (points.length < 2) return '';
-  const padL=44,padR=22,padT=24,padB=38;
+  const padL=44,padR=22,padT=24,padB=55;
   const vs=points.map(p=>p.v),lo=Math.floor(Math.min(...vs)-0.5),hi=Math.ceil(Math.max(...vs)+0.5);
   const start=domainStart||points[0].d,end=domainEnd||points[points.length-1].d;
   const t0=toUtc(start),t1=toUtc(end);
@@ -567,10 +567,10 @@ function lineChart(points, { w = 520, h = 190, digits = 1, label = '', domainSta
   const Y=v=>padT+(hi-v)/Math.max(1,hi-lo)*(h-padT-padB);
   let s=`<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(label)}">`;
   [lo,hi].forEach(v=>{s+=`<line x1="${padL}" x2="${w-padR}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--rule)" stroke-dasharray="2 5"/><text x="${padL-9}" y="${Y(v)+4}" text-anchor="end" font-size="12" fill="var(--muted)">${v}</text>`;});
-  // Dates are ticks for the shared timeline, NOT labels under every observation.
-  const stepDays=Math.max(1,Math.ceil((t1-t0)/86400000/4));
-  const ticks=[start];for(let t=t0+stepDays*86400000;t<t1;t+=stepDays*86400000)ticks.push(new Date(t).toISOString().slice(0,10));if(end!==start)ticks.push(end);
-  ticks.forEach((d,i)=>{const x=X(d);s+=`<text x="${x}" y="${h-10}" text-anchor="${i===0?'start':i===ticks.length-1?'end':'middle'}" font-size="11" fill="var(--muted)">${md(d)}</text>`;});
+  // Label actual measurement dates, using two staggered rows to avoid overlap.
+  const ticks=[...new Set((measurementDates||points.map(p=>p.d)))].sort();
+  const lastX=[-Infinity,-Infinity,-Infinity];
+  ticks.forEach((d,i)=>{const x=X(d);let lane=lastX.findIndex(v=>x-v>=29);if(lane<0)lane=lastX.indexOf(Math.min(...lastX));lastX[lane]=x;s+=`<text x="${x}" y="${h-34+lane*12}" text-anchor="middle" font-size="10" fill="var(--muted)">${md(d)}</text>`;});
   for(let i=1;i<points.length;i++){
     const a=points[i-1],b=points[i],gap=(toUtc(b.d)-toUtc(a.d))/86400000>16;
     const uncertain=a.ill||b.ill||gap;
@@ -826,10 +826,10 @@ function renderBody() {
  const derivedFatPct=r=>typeof r.bodyFatPct==='number'?r.bodyFatPct:(Number.isFinite(r.bodyFatKg)&&Number.isFinite(r.weightKg)&&r.weightKg>0?Math.round(r.bodyFatKg/r.weightKg*1000)/10:null);
  const fatAll=rows.filter(r=>derivedFatPct(r)!==null),muscleAll=rows.filter(r=>typeof r.smmKg==='number');
  const sharedStart=rows[0]?.date,sharedEnd=rows.at(-1)?.date;
- const chartOptions={domainStart:sharedStart,domainEnd:sharedEnd};
+ const chartOptions={domainStart:sharedStart,domainEnd:sharedEnd,measurementDates:rows.map(r=>r.date)};
  const fatMissingAtEnd=last&&derivedFatPct(last)===null?'（'+md(last.date)+' 無體脂率有效數值，曲線停留在最後有效量測 '+(fatTrend.length?md(fatTrend.at(-1).date):'無')+'）':'';
  const chartSeries=(items,key)=>items.map(r=>({d:r.date,v:key==='bodyFatPct'?derivedFatPct(r):r[key],ill:r.excluded===true,derived:key==='bodyFatPct'&&typeof r.bodyFatPct!=='number'}));
- const charts=(fatAll.length>=2||muscleAll.length>=2)?'<p class="small muted" style="margin-top:12px">兩圖使用相同日期範圍；未直接記載體脂率時，依既有體脂肪重÷體重×100換算並以菱形標記。空心點與灰色虛線代表疾病／水分干擾，僅供參考、不列入正常趨勢評估。'+esc(fatMissingAtEnd)+'</p><div class="split" style="margin-top:14px"><div><h3 class="small muted">體脂率（%）</h3><div class="chart">'+(fatAll.length>=2?lineChart(chartSeries(fatAll,'bodyFatPct'),{...chartOptions,showGap:true,label:inst+' 體脂率趨勢（空心點為排除值）'}):'<p class="muted">體脂率紀錄不足兩筆。</p>')+'</div></div><div><h3 class="small muted">骨骼肌（kg）</h3><div class="chart">'+(muscleAll.length>=2?lineChart(chartSeries(muscleAll,'smmKg'),{...chartOptions,label:inst+' 骨骼肌趨勢（空心點為排除值）'}):'<p class="muted">骨骼肌紀錄不足兩筆。</p>')+'</div></div></div>':'<p class="small muted" style="margin-top:14px">此設備量測不足兩筆，暫不繪製趨勢。</p>';
+ const charts=(fatAll.length>=2||muscleAll.length>=2)?'<p class="small muted" style="margin-top:12px">兩圖使用相同日期範圍，橫軸標示實際量測日期；未直接記載體脂率時，依既有體脂肪重÷體重×100換算並以菱形標記。空心點與灰色虛線代表疾病／水分干擾，僅供參考、不列入正常趨勢評估。'+esc(fatMissingAtEnd)+'</p><div class="split" style="margin-top:14px"><div><h3 class="small muted">體脂率（%）</h3><div class="chart">'+(fatAll.length>=2?lineChart(chartSeries(fatAll,'bodyFatPct'),{...chartOptions,showGap:true,label:inst+' 體脂率趨勢（空心點為排除值）'}):'<p class="muted">體脂率紀錄不足兩筆。</p>')+'</div></div><div><h3 class="small muted">骨骼肌（kg）</h3><div class="chart">'+(muscleAll.length>=2?lineChart(chartSeries(muscleAll,'smmKg'),{...chartOptions,label:inst+' 骨骼肌趨勢（空心點為排除值）'}):'<p class="muted">骨骼肌紀錄不足兩筆。</p>')+'</div></div></div>':'<p class="small muted" style="margin-top:14px">此設備量測不足兩筆，暫不繪製趨勢。</p>';
  const visceralValid=valid.filter(r=>Number.isFinite(r.visceralFatLevel)&&!r.excludedMetrics?.includes('visceralFatLevel'));const visceralLast=visceralValid.at(-1);const visceralMean=visceralValid.length?visceralValid.reduce((a,r)=>a+r.visceralFatLevel,0)/visceralValid.length:null;const visceralFlagged=rows.filter(r=>r.excludedMetrics?.includes('visceralFatLevel'));const visceralPanel='<h3>內臟脂肪趨勢</h3><p class="small muted">有效量測 '+visceralValid.length+' 筆；平均 '+(visceralMean===null?'未提供':visceralMean.toFixed(2)+' 級')+'。疑似異常僅排除此指標，不影響其他體組成統計。</p>'+(visceralValid.length>=2?'<div class="chart">'+lineChart(visceralValid.map(r=>({d:r.date,v:r.visceralFatLevel,ill:false})),{...chartOptions,label:inst+' 內臟脂肪有效趨勢'})+'</div>':'')+visceralFlagged.map(r=>'<p style="color:#b64040">'+esc(r.date)+' 原始值：'+esc(r.visceralFatLevel)+' 級｜'+esc(r.metricExclusionReasons?.visceralFatLevel||'疑似異常量測')+'</p>').join('');
  const metrics='<div class="mgrid" style="margin-top:14px"><div class="m"><span>體重</span><strong>'+fmt(last.weightKg)+' kg</strong></div><div class="m"><span>骨骼肌</span><strong>'+fmt(last.smmKg)+' kg</strong>'+(muscleTrend.length>1&&typeof last.smmKg==='number'?'<em>較首次有效量測 '+signed(last.smmKg-muscleTrend[0].smmKg)+' kg</em>':'')+'</div><div class="m"><span>體脂率</span><strong>'+fmt(last.bodyFatPct)+' %</strong>'+(fatTrend.length>1&&typeof last.bodyFatPct==='number'?'<em>較首次有效量測 '+signed(last.bodyFatPct-fatTrend[0].bodyFatPct)+' %</em>':'')+'</div><div class="m"><span>內臟脂肪</span>'+(visceralLast?'<strong>'+esc(visceralLast.visceralFatLevel)+' 級</strong><em>'+esc(visceralLast.date)+'</em>':'<strong class="muted">未量測</strong><em>這台設備沒有此項</em>')+'</div></div>';
  $('#v-body').innerHTML='<div class="stack"><div><h1 id="h-body">身體組成</h1><p class="sub">依設備切換觀看，只比較同一台設備的有效紀錄。</p></div><nav class="switch-tabs" role="tablist" aria-label="身體組成設備">'+tabs+'</nav><section class="panel" role="tabpanel"><div class="unlockbar"><div><h2>'+esc(inst)+'</h2><span class="small muted">'+rows.length+' 次原始量測（'+valid.length+' 筆未排除），最近有效量測 '+ymd(last.date)+(last.location?'，'+esc(last.location):'')+'</span></div><span class="badge '+(unverified?'todo':'ok')+'">'+(unverified?unverified+' 筆待核對原始報告':'已核對')+'</span></div>'+metrics+charts+visceralPanel+'<p class="small muted" style="margin-top:14px">已標記 '+(rows.length-valid.length)+' 筆疾病／水分或量測時間干擾紀錄；圖上以空心點呈現，不納入正常減脂趨勢評估。未核對原始報告的數據僅供參考。</p></section></div>';
