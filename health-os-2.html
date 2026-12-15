@@ -141,6 +141,11 @@ h2{font-size:18px;margin:0 0 12px;line-height:1.35}
 .notes .why{font-size:13px;color:var(--muted)}
 
 /* charts */
+#v-body .panel{min-width:0}
+#v-body .chart{overflow-x:auto;max-width:100%}
+#v-body .chart svg{min-width:var(--plot-width);overflow:hidden}
+#v-body .tbl table{width:100%;white-space:nowrap}
+#v-body td[rowspan]{vertical-align:top}
 .chart svg{width:100%;height:auto;display:block;overflow:visible}
 .chart text{font-family:inherit;fill:var(--muted)}
 .legend{display:flex;flex-wrap:wrap;gap:16px;font-size:13px;color:var(--muted);margin-top:8px}
@@ -557,7 +562,7 @@ function ruler(start, now, prev, target) {
   return s + '</svg>';
 }
 
-function lineChart(points, { w = 520, h = 190, digits = 1, label = '', domainStart = null, domainEnd = null, showGap = false, measurementDates = null, color = 'var(--ink)' } = {}) {
+function lineChart(points, { w = 520, h = 190, digits = 1, label = '', domainStart = null, domainEnd = null, showGap = false, measurementDates = null, bodyPlot = false, color = 'var(--ink)' } = {}) {
   if (points.length < 2) return '';
   const padL=44,padR=22,padT=24,padB=60;
   const vs=points.map(p=>p.v),lo=Math.floor(Math.min(...vs)-0.5),hi=Math.ceil(Math.max(...vs)+0.5);
@@ -565,10 +570,20 @@ function lineChart(points, { w = 520, h = 190, digits = 1, label = '', domainSta
   const t0=toUtc(start),t1=toUtc(end);
   const X=d=>padL+(toUtc(d)-t0)/Math.max(1,t1-t0)*(w-padL-padR);
   const Y=v=>padT+(hi-v)/Math.max(1,hi-lo)*(h-padT-padB);
-  let s=`<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(label)}">`;
+  let s=`<svg ${bodyPlot ? 'style="--plot-width:'+w+'px"' : ''} viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(label)}">`;
   Array.from({length:5},(_,i)=>lo+(hi-lo)*i/4).forEach(v=>{s+=`<line x1="${padL}" x2="${w-padR}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--rule)" stroke-dasharray="2 5"/><text x="${padL-9}" y="${Y(v)+4}" text-anchor="end" font-size="12" fill="var(--muted)">${Number(v.toFixed(1))}</text>`;});
   const ticks=[...new Set(measurementDates||points.map(p=>p.d))].sort().filter(d=>d>=start&&d<=end);
-  ticks.forEach(d=>{const x=X(d),y=h-39;s+=`<text x="${x}" y="${y}" transform="rotate(-55 ${x} ${y})" text-anchor="end" font-size="10" fill="var(--muted)">${md(d)}</text>`;});
+  if (bodyPlot) {
+    // Keep the real time scale, staggering close dates on separate lines.
+    const rightEdges = [];
+    for (const date of ticks) {
+      const x = Math.min(w - 24, X(date));
+      let lane = rightEdges.findIndex(edge => x - 24 >= edge);
+      if (lane < 0) lane = rightEdges.length;
+      rightEdges[lane] = x + 24;
+      s += `<text x="${x}" y="${h-39+lane*17}" text-anchor="middle" font-size="13">${md(date)}</text>`;
+    }
+  } else ticks.forEach(d=>{const x=X(d),y=h-39;s+=`<text x="${x}" y="${y}" transform="rotate(-55 ${x} ${y})" text-anchor="end" font-size="10" fill="var(--muted)">${md(d)}</text>`;});
   for(let i=1;i<points.length;i++){
     const a=points[i-1],b=points[i],gap=(toUtc(b.d)-toUtc(a.d))/86400000>16;
     const uncertain=a.ill||b.ill||gap;
@@ -817,18 +832,50 @@ function renderBody() {
  if(!entries.length){const total=DATA.bodyComposition.length;const invalid=DATA.bodyComposition.filter(b=>!/^\d{4}-\d{2}-\d{2}$/.test(b.date||'')).length;$('#v-body').innerHTML='<div class="stack"><h1 id="h-body">身體組成</h1><section class="panel"><h2>尚無可顯示的量測</h2><p>Firestore 身體組成集合讀取到 '+total+' 筆；其中 '+invalid+' 筆缺少有效日期。若總數為 0，請確認「週報＋體組成」匯入結果；若有紀錄但無法顯示，請核對量測欄位。</p><p class="small muted">僅登入授權帳號後查詢，不公開原始健康數據。</p></section></div>';return;}
  if(!entries.some(([key])=>key===selectedBodyInstrument))selectedBodyInstrument=entries[0][0];
  const tabs=entries.map(([key])=>'<button type="button" class="switch-tab" role="tab" data-instrument="'+esc(key)+'" aria-selected="'+(key===selectedBodyInstrument)+'">'+esc(key)+'</button>').join('');
- const [inst,rows]=entries.find(([key])=>key===selectedBodyInstrument);
- rows.sort((a,b)=>a.date.localeCompare(b.date));
+ const [inst,measurements]=entries.find(([key])=>key===selectedBodyInstrument);
  const defs=[['bodyFatPct','體脂率','%','#16834b'],['smmKg','骨骼肌量','kg','#2563eb'],['bodyFatKg','脂肪量','kg','#d97706'],['visceralFatLevel','內臟脂肪','級','#9333ea'],['weightKg','體重','kg','#475569'],['bmi','BMI','','#475569']];
  const value=(r,k)=>k==='bodyFatPct'&&!Number.isFinite(r[k])&&Number.isFinite(r.bodyFatKg)&&r.weightKg>0?Math.round(r.bodyFatKg/r.weightKg*1000)/10:r[k];
  const eligible=(r,k)=>!r.excluded&&!r.excludedMetrics?.includes(k)&&Number.isFinite(value(r,k));
+ // Group only within the selected device. Preserve distinct readings and exclusions.
+ const metrics = defs.slice(0,5);
+ const dates = new Map();
+ for (const row of measurements) {
+   if (!dates.has(row.date)) dates.set(row.date, new Map());
+   const readings = dates.get(row.date);
+   const key = JSON.stringify([metrics.map(([k])=>value(row,k)), row.excluded, [...row.excludedMetrics].sort()]);
+   const prior = readings.get(key);
+   if (!prior || (row.verified && !prior.verified)) readings.set(key,row);
+ }
+ const rows = [...dates.keys()].sort().flatMap(date=>[...dates.get(date).values()]);
  const cards=defs.slice(0,4).map(([k,label,unit,color])=>{const v=rows.filter(r=>eligible(r,k)),first=v[0],last=v.at(-1);return '<div class="m" style="border-top:3px solid '+color+'"><span>'+label+'</span><strong style="color:'+color+'">'+(last?fmt(value(last,k)):'—')+' '+unit+'</strong><em>'+(last&&first?'較首次 '+signed(value(last,k)-value(first,k))+' '+(k==='bodyFatPct'?'百分點':unit)+' · '+md(last.date):'無有效量測')+'</em></div>'}).join('');
  const end=rows.at(-1).date,cut=bodyRange==='all'?rows[0].date:addDays(end,-Number(bodyRange)),shown=rows.filter(r=>r.date>=cut);
- const opts={domainStart:shown[0]?.date,domainEnd:end,w:Math.max(650,shown.length*35),h:280};
+ const days = [...new Set(shown.map(r=>r.date))];
+ const span = (toUtc(end)-toUtc(days[0]))/86400000;
+ // Allow at most three labels per 50px interval even for clustered measurements.
+ let plotWidth = Math.max(920,days.length*50);
+ for (let i=3;i<days.length;i++) {
+   const interval = (toUtc(days[i])-toUtc(days[i-3]))/86400000;
+   plotWidth = Math.max(plotWidth, Math.ceil(50*span/interval)+70);
+ }
+ const opts={domainStart:days[0],domainEnd:end,w:plotWidth,h:240,bodyPlot:true,measurementDates:days};
  const chart=(k)=>{const def=defs.find(d=>d[0]===k);const pts=shown.filter(r=>Number.isFinite(value(r,k))).map(r=>({d:r.date,v:value(r,k),ill:!eligible(r,k),derived:k==='bodyFatPct'&&!Number.isFinite(r[k])}));return pts.length>=2?lineChart(pts,{...opts,color:def[3],label:def[1]}):'<p class="muted">此期間有效圖表資料不足。</p>'};
  const buttons=(items,attr,selected)=>items.map(([k,l])=>'<button class="switch-tab" data-'+attr+'="'+k+'" aria-selected="'+(k===selected)+'">'+l+'</button>').join('');
- const table='<div class="tbl" style="max-height:420px;overflow:auto"><table><thead><tr><th>日期</th>'+defs.slice(0,5).map(d=>'<th>'+d[1]+'</th>').join('')+'<th>狀態</th></tr></thead><tbody>'+[...shown].reverse().map(r=>'<tr><td>'+esc(r.date)+'</td>'+defs.slice(0,5).map(([k])=>'<td>'+ (Number.isFinite(value(r,k))?fmt(value(r,k)):'—')+(r.excludedMetrics?.includes(k)?'*':'')+'</td>').join('')+'<td>'+ (r.excluded?'排除':r.verified?'已核對':'待核對')+'</td></tr>').join('')+'</tbody></table></div>';
- $('#v-body').innerHTML='<div class="stack"><h1 id="h-body">InBody 身體組成分析</h1><p class="sub">依設備比較有效量測，追蹤長期體態變化。</p><nav class="switch-tabs">'+tabs+'</nav><section class="panel"><div class="unlockbar"><h2>'+esc(inst)+'</h2><nav class="switch-tabs">'+buttons([['30','近一個月'],['90','近三個月'],['all','全部']],'range',bodyRange)+'</nav></div><div class="mgrid">'+cards+'</div></section><div class="split" style="align-items:start"><section class="panel"><nav class="switch-tabs" style="flex-wrap:wrap">'+buttons(defs.map(d=>d.slice(0,2)),'metric',bodyMetric)+'</nav><div class="chart">'+chart(bodyMetric)+'</div><h3>骨骼肌量趨勢</h3><div class="chart">'+chart('smmKg')+'</div></section><section class="panel"><h2>量測紀錄</h2>'+table+'<p class="small muted">灰色虛線及空心點：排除或量測間隔較長；菱形：換算體脂率。* 為單項排除。滑鼠移至數據點可查看實際日期與數值。未核對資料僅供參考。</p></section></div></div>';
+ const tableRows = [...days].reverse().map(date=>{
+   const readings = [...dates.get(date).values()];
+   return readings.map((r,index)=>{
+     const dateCell = index===0 ? `<td rowspan="${readings.length}">${esc(date)}</td>` : '';
+     const cells = metrics.map(([k])=>{
+       const v = value(r,k);
+       return `<td>${Number.isFinite(v)?fmt(v):'—'}${r.excludedMetrics.includes(k)?'*':''}</td>`;
+     }).join('');
+     const status = r.excluded?'排除':r.verified?'已核對':'待核對';
+     return `<tr>${dateCell}${cells}<td>${status}</td></tr>`;
+   }).join('');
+ }).join('');
+ const headings = metrics.map(([,label])=>'<th>'+label+'</th>').join('');
+ const table = `<div class="tbl" style="max-height:420px;overflow:auto"><table><thead><tr><th>日期</th>${headings}<th>狀態</th></tr></thead><tbody>${tableRows}</tbody></table></div>`;
+ $('#v-body').innerHTML='<div class="stack"><h1 id="h-body">InBody 身體組成分析</h1><p class="sub">依設備比較有效量測，追蹤長期體態變化。</p><nav class="switch-tabs">'+tabs+'</nav><section class="panel"><div class="unlockbar"><h2>'+esc(inst)+'</h2><nav class="switch-tabs">'+buttons([['30','近一個月'],['90','近三個月'],['all','全部']],'range',bodyRange)+'</nav></div><div class="mgrid">'+cards+'</div></section><div class="stack"><section class="panel"><nav class="switch-tabs" style="flex-wrap:wrap">'+buttons(defs.map(d=>d.slice(0,2)),'metric',bodyMetric)+'</nav><div class="chart">'+chart(bodyMetric)+'</div>'+(bodyMetric==='smmKg'?'':'<h3>骨骼肌量趨勢</h3><div class="chart">'+chart('smmKg')+'</div>')+'</section><section class="panel"><h2>量測紀錄</h2>'+table+'<p class="small muted">灰色虛線及空心點：排除或量測間隔較長；菱形：換算體脂率。* 為單項排除。滑鼠移至數據點可查看實際日期與數值。未核對資料僅供參考。</p></section></div></div>';
+ document.querySelectorAll('#v-body .chart').forEach(plot=>{plot.scrollLeft=plot.scrollWidth;});
  document.querySelectorAll('#v-body [data-instrument]').forEach(b=>b.onclick=()=>{selectedBodyInstrument=b.dataset.instrument;renderBody()});
  document.querySelectorAll('#v-body [data-range]').forEach(b=>b.onclick=()=>{bodyRange=b.dataset.range;renderBody()});
  document.querySelectorAll('#v-body [data-metric]').forEach(b=>b.onclick=()=>{bodyMetric=b.dataset.metric;renderBody()});
